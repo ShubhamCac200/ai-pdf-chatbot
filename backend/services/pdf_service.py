@@ -93,27 +93,15 @@ def is_valid_document_id(document_id: str) -> bool:
     return bool(DOCUMENT_ID_PATTERN.match(document_id))
 
 
-def extract_text_from_pdf(pdf_path: str, document_id: str) -> dict:
+def extract_text_from_pdf_bytes(pdf_bytes: bytes, document_id: str) -> dict:
     """
-    Extract text page by page from a PDF using PyMuPDF.
+    Extract text page by page from raw PDF bytes using PyMuPDF.
 
-    Input:
-        pdf_path: absolute path to the saved PDF file.
-        document_id: unique identifier for the document.
-
-    Output:
-        {
-            "document_id": str,
-            "total_pages": int,
-            "pages": [{"page_number": int, "text": str}, ...],
-            "empty_pages": [int, ...]
-        }
+    Opening from an in-memory stream ensures PyMuPDF never holds an OS file lock
+    on Windows and lets callers validate PDFs before writing anything to disk.
     """
-    if not os.path.exists(pdf_path):
-        raise FileNotFoundError(f"PDF file not found for document_id: {document_id}")
-
     try:
-        doc = pymupdf.open(pdf_path)
+        doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
     except (pymupdf.FileDataError, RuntimeError) as exc:
         raise PDFExtractionError("Failed to open PDF. The file may be corrupted.") from exc
 
@@ -157,3 +145,16 @@ def extract_text_from_pdf(pdf_path: str, document_id: str) -> dict:
         "pages": pages,
         "empty_pages": empty_pages,
     }
+
+
+def extract_text_from_pdf(pdf_path: str, document_id: str) -> dict:
+    """
+    Read a saved PDF file into memory and extract text page by page.
+    """
+    if not os.path.exists(pdf_path):
+        raise FileNotFoundError(f"PDF file not found for document_id: {document_id}")
+
+    with open(pdf_path, "rb") as f:
+        pdf_bytes = f.read()
+
+    return extract_text_from_pdf_bytes(pdf_bytes=pdf_bytes, document_id=document_id)

@@ -1,4 +1,5 @@
 import os
+import uuid
 from flask import Blueprint, current_app, jsonify, request
 
 from services.chunking_service import chunk_pages
@@ -7,8 +8,8 @@ from services.pdf_service import (
     PDFExtractionError,
     PDFValidationError,
     extract_text_from_pdf,
+    extract_text_from_pdf_bytes,
     is_valid_document_id,
-    save_pdf_file,
     validate_pdf_upload,
 )
 from services.retrieval_service import retrieve_relevant_chunks
@@ -43,15 +44,25 @@ def upload_document():
     except PDFValidationError as exc:
         return jsonify({"error": "Validation error", "message": str(exc)}), 400
 
-    upload_folder = current_app.config["UPLOAD_FOLDER"]
-    document_id, saved_path = save_pdf_file(file=uploaded_file, upload_folder=upload_folder)
+    # Extract and validate in memory BEFORE writing anything to disk
+    document_id = uuid.uuid4().hex
+    uploaded_file.stream.seek(0)
+    pdf_bytes = uploaded_file.stream.read()
 
     try:
-        extracted = extract_text_from_pdf(pdf_path=saved_path, document_id=document_id)
+        extracted = extract_text_from_pdf_bytes(
+            pdf_bytes=pdf_bytes,
+            document_id=document_id,
+        )
     except PDFExtractionError as exc:
-        if os.path.exists(saved_path):
-            os.remove(saved_path)
         return jsonify({"error": "Extraction error", "message": str(exc)}), 400
+
+    # Only save the PDF to disk after it is confirmed readable and contains text
+    upload_folder = current_app.config["UPLOAD_FOLDER"]
+    os.makedirs(upload_folder, exist_ok=True)
+    saved_path = os.path.join(upload_folder, f"{document_id}.pdf")
+    with open(saved_path, "wb") as f:
+        f.write(pdf_bytes)
 
     # Chunk extracted pages while keeping page_number metadata
     chunks = chunk_pages(
